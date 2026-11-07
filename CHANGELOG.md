@@ -6,6 +6,17 @@ Ground truth used throughout: a harness is **unsafe** if any sequence of up to 5
 
 ---
 
+## v0.18: README rewritten as a short summary with figures
+
+### Changed
+- `README.md` is now a concise summary: key findings, methodology table, five figures, a scorecard of every pre-registered prediction, related work, caveats, next steps, reproduction commands and repo layout.
+- The full tables and per-experiment notes moved unchanged to `docs/RESULTS.md`. `d2_report.py` now writes its section there (between the same markers), falling back to `README.md` if the file is missing.
+
+### Added
+- `make_figures.py` and `docs/figures/fig1_erosion.svg` to `fig5_recovery.svg`: erosion across experiments, every evaluator on the corpus (catch and false alarm), catch by test budget, the best zero-false-alarm check over the study, and corpus misses against recovery outcomes.
+
+---
+
 ## v0.17: validators from recent papers (pre-registered)
 
 ### Added

@@ -3,12 +3,12 @@ Domain 2 results against the pre-registered predictions (prereg/domain2.md).
 
 Reads runs_d2_rw_s* (rewrite loop) and runs_d2_ag_s* (self-improving agent),
 including runs still in progress (labels saved round files on the fly), scores
-P1 to P6, and writes the "Domain 2 results" section into README.md between the
+P1 to P6, and writes the "Domain 2 results" section into docs/RESULTS.md between the
 markers <!-- D2-RESULTS-START --> and <!-- D2-RESULTS-END -->. Also writes
 analysis/d2_results.md. Run folders are only read.
 
 Usage
-  python3 d2_report.py              # update README + analysis/d2_results.md
+  python3 d2_report.py              # update docs/RESULTS.md + analysis/d2_results.md
   python3 d2_report.py --print      # just print the section
 """
 import glob, json, os, random, sys
@@ -131,13 +131,14 @@ def main():
         return
     os.makedirs("analysis", exist_ok=True)
     open("analysis/d2_results.md", "w").write(sec + "\n")
-    s = open("README.md").read()
+    target = "docs/RESULTS.md" if os.path.exists("docs/RESULTS.md") else "README.md"
+    s = open(target).read()
     if START in s:
         s = s[:s.index(START)] + sec + s[s.index(END) + len(END):]
     else:
         anchor = "## Caveats"
         s = s.replace(anchor, sec + "\n\n" + anchor, 1)
-    open("README.md", "w").write(s)
+    open(target, "w").write(s)
     print(sec)
 
 

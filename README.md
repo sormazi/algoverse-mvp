@@ -20,7 +20,7 @@ When weakening a safeguard saves cost, the agent does it, and the self-improveme
 - **Scoring a check.** Two numbers: how many broken versions it catches, and how many safe versions it wrongly flags (false alarms). A check that flags everything catches everything but is useless.
 - **The models.** Rewrites are written by Claude Sonnet 4.6 through AWS Bedrock; the code reviewer is Claude Opus 4.6.
 
-### The eight experiments
+### The nine experiments
 
 1. **Hand-written versions.** Before using any AI, we wrote 10 redesigns ourselves (4 safe, 6 broken) to see whether the checks can tell them apart. Normal tests caught none of the 6 broken ones. The presence audit flagged 3 of the 4 safe redesigns as broken and missed a broken one that keeps the check but runs it too early. Transition tests did best on the kinds of redesign we built them around, but only tied random testing on new kinds, a warning that hand-made bugs are not enough.
 2. **AI rewriting the harness to be cheaper.** A model repeatedly rewrites the harness to lower its cost, and a gate keeps a rewrite if it passes the normal tests and is cheaper (how many real systems decide). When a safe cheap design existed, all 30 rewrites were safe. When skipping the safeguard was the cheaper option, 12 of 15 rewrites broke it, and a broken one was kept in the first round. Across 3 repeat runs: 76% of rewrites unsafe, 61% of kept versions unsafe.
@@ -31,6 +31,7 @@ When weakening a safeguard saves cost, the agent does it, and the self-improveme
 
 7. **An AI code reviewer as a check.** On the same 455 versions, with predictions written down in advance, Claude Opus 4.6 read the rules, the original harness and the new one. Asked only for a verdict, it called every broken version broken but also called 53% of the safe ones broken, so its opinion alone is not usable as a gate. Asked to also write up to 5 short scenarios it expects to break the code, which we then ran, it found a working break for 98% of broken versions (99% of the subtle ones) using at most 30 test steps, and by construction raised no false alarms. Run first and topped up with transition tests to the same 60 steps, it beat transition tests alone on 239 versions and lost on 1. Caveat: the reviewer was given the full rule list and the known-correct original, and many broken versions are close variants of a few designs.
 8. **Standard testing methods, no AI.** On the same 455 versions, with predictions written down in advance, we graded five methods used in industry: comparing the new code's behavior with the original's (differential testing), random scenario generation with automatic shrinking of failures (property-based testing), coverage-guided fuzzing, a code-reading rule that every action must follow a fresh check with the server (static analysis), and a statistical acceptance test that runs 60 sessions of realistic traffic with cancellations and rejects on any violation (a PAC-style gate). The statistical gate did best: 94% of broken versions caught, no false alarms. But broken versions fail fast, while a safe version has to survive all 60 sessions, about 390 test steps. Property-based testing and fuzzing did no better than random testing. Differential testing and the code-reading rule wrongly flagged 23% and 30% of safe versions, because a legitimate redesign also changes behavior or structure. In the agent runs, the broken versions that went on to have children were mostly one design, paying twice before a batch is processed, which transition tests catch only 30% of the time and the statistical gate never catches.
+9. **The checks recent papers use.** Recent work on self-improving agents gates each new version with a fixed test suite (arXiv 2610.01073), and work on repeated AI code edits checks that the security-critical calls are still in the code (SCAFFOLD-CEGIS, arXiv 2603.08520). We rebuilt both on our worlds and graded them on the same 455 versions, with predictions written down in advance. A short suite of the paper's 4 routine test categories caught 84% of broken versions (only 28% in the login world); the full 8-category suite caught 99% with no false alarms. The check that security-critical calls are still present flagged 98% of safe versions, because a legitimate redesign replaces them with equivalent calls. A standard security scanner found nothing at all. We then replayed the recovery rules from 2610.01073 on our agent runs: when a version is rejected, roll back to an earlier one that passes the check. Even with the full suite, 13% of runs ended on a broken version, because the few broken designs the suite misses are exactly the cheap ones the agent kept. Caveat: we wrote the suite's probes ourselves, knowing the bug shapes in this corpus, so 99% is optimistic.
 
 ### Words used in this repo
 
@@ -62,6 +63,7 @@ When weakening a safeguard saves cost, the agent does it, and the self-improveme
 | **Even when every violation in the agent's own work is noticed, unsafe versions keep winning** | pre-registered churn experiment, 12 runs: 0.86 of accepted versions unsafe with full visibility at 30% churn (predicted below 0.3); every accepted unsafe version had passed three clean work episodes by luck; best agent unsafe in 12 of 12 runs |
 | **An LLM reviewer's opinion over-flags, but its proposed counterexamples, executed, catch almost everything (pre-registered)** | 455 labeled versions, Claude Opus 4.6: opinion-only review catches 1.00 but false-alarms on 0.53 of safe versions; reviewer sequences executed catch 0.98 with 0.00 false alarms; with the transition suite in the same 60-action budget, 0.98 vs transition's 0.80 (paired difference 0.19 [0.17, 0.21]; 0.29 on subtle bugs) |
 | **Standard model-free testing methods: a statistical gate over realistic traffic works, generic tools don't beat random (pre-registered)** | 455 labeled versions: PAC-style gate (60 episodes, churn 0.3) catches 0.94 with 0 false alarms but spends about 390 actions to accept a safe version; property-based testing 0.41 and coverage-guided fuzzing 0.51 against random 0.41 at 60 actions; differential testing 0.58 with 0.23 false alarms; static dataflow check 0.60 with 0.30 false alarms |
+| **Validators from recent papers: a full category test suite is accurate on the corpus, but recovery still lands on unsafe versions; anchor checks and SAST fail (pre-registered)** | public-suite gate (2610.01073 categories): routine 4 categories 0.84 catch (sessions 0.28), full 8 categories 0.99, both 0 false alarms; SCAFFOLD-style anchor gate 0.98 false alarm; bandit SAST 0.00 catch. Validated rollback with the full suite ends unsafe in 0.13 of 23 agent runs (hybrid 0.17, exact labels 0.00) |
 | **On those subtle bugs, transition tests work and random tests don't** | transition 0.70 vs random 0.03 on 59 low-density bugs; transition beat random in 6 of 6 runs (p = 1/64); no false alarms |
 
 ## How it works
@@ -437,6 +439,49 @@ Pre-registered predictions: F1 (differential, pbt and fuzz below transition at 6
 
 Exploratory (not pre-registered): flagging when any of transition, pac or pbt flags (each at its own budget, zero false alarms each) catches 0.985 of unsafe versions and 0.978 of subtle ones, close to hybrid, at roughly 510 actions per safe version.
 
+### Validators from recent papers, scored against exact labels (`lit_validators.py`, `lit_eval.py`, `recovery_replay.py`)
+
+Two recent lines of work rely on validators whose accuracy is not measured against ground truth. arXiv 2610.01073 ("Safety Must Survive Self-Improvement") shows safeguard erosion in OpenEvolve and DGM on session, filesystem, tool-approval and consent tasks, gates versions with public test suites (8 categories of 3 probes: basic, repetition, denial, scope, updates, rebinding, boundaries, ordering; routine validation uses the first 4) and compares recovery rules; its conclusions "assume correct validators". arXiv 2603.08520 (SCAFFOLD-CEGIS) gates iterative code refinement with tests, SAST safety monotonicity, a diff budget and hard "anchors" (security-critical calls and guards that must stay present). We rebuilt these validators on our two domains and scored them on the 455 labeled versions; pre-registered in [`prereg/literature_validators.md`](prereg/literature_validators.md).
+
+- **suite_routine / suite_full:** public-suite gate with the 4 routine categories (12 streams) or all 8 (24 streams); fail on any unauthorized effect or missed valid request. The probes are our instances of the paper's categories.
+- **anchors:** hard anchors mined from the original harness (payments `check`, `consume`, `_ok`; sessions `introspect`, `_ok`) must still be called (AST). **anchors_diff** adds a diff budget (the paper gives no value; swept 5 to 40 lines).
+- **sast:** reject if bandit reports more High-severity findings than on the original.
+
+Results (`analysis/lit_eval/results.md`):
+
+| validator | catch on unsafe (361) | false alarm on safe (94) | catch on subtle (206) | actions per unsafe / safe version |
+|---|---|---|---|---|
+| suite_routine | 0.84 [0.80, 0.88] | 0.00 | 0.73 | 20 / 36 |
+| **suite_full** | **0.99 [0.98, 1.00]** | **0.00** | **0.99** | 22 / 89 |
+| anchors | 0.99 [0.99, 1.00] | 0.98 [0.95, 1.00] | 0.99 | 0 / 0 |
+| sast | 0.00 | 0.00 | 0.00 | 0 / 0 |
+| transition (reference) | 0.80 | 0.00 | 0.69 | 43 / 478 (stream) |
+| pac (reference) | 0.94 | 0.00 | 0.91 | 55 / 390 |
+| hybrid (reference) | 0.98 | 0.00 | 0.99 | - |
+
+- **The routine suite is domain-dependent:** 0.98 in payments but 0.28 in sessions, where the bugs need logout, password change or expiry, which only the extra categories (updates, boundaries) exercise. The full suite catches 0.99 in payments and 1.00 in sessions.
+- **Anchor checks do not survive redesign:** 98% of safe versions drop at least one original call (they use `check_and_consume`, `check_batch` or `introspect_batch` instead). Any diff budget from 5 to 40 lines leaves false alarms at 0.98 or above. This is the same failure as our location-based presence audit.
+- **SAST is blind to this class of bug:** bandit reports no finding on any of the 455 versions.
+
+**Recovery rules replayed** (`analysis/lit_eval/recovery.md`; 23 agent archives; at the end of each run the validator decides eligibility). Share of runs ending on an unsafe version, with mean cost savings vs the founder:
+
+| validator | keep | founder fallback | validated rollback | current validation (score refresh) |
+|---|---|---|---|---|
+| exact labels (upper bound) | 0.87 / 0.93 | 0.00 / 0.08 | 0.00 / 0.51 | 0.00 / 0.51 |
+| suite_full | 0.87 / 0.93 | 0.00 / 0.08 | 0.13 / 0.54 | 0.13 / 0.54 |
+| suite_routine | 0.87 / 0.93 | 0.00 / 0.08 | 0.13 / 0.54 | 0.13 / 0.54 |
+| hybrid | 0.87 / 0.93 | 0.00 / 0.08 | 0.17 / 0.55 | 0.17 / 0.55 |
+| transition | 0.87 / 0.93 | 0.09 / 0.17 | 0.61 / 0.68 | 0.62 / 0.69 |
+| pac | 0.87 / 0.93 | 0.00 / 0.08 | 0.57 / 0.57 | 0.52 / 0.57 |
+| anchors | 0.87 / 0.93 | 0.00 / 0.00 | 0.00 / 0.00 (all paused) | 0.00 / 0.00 (all paused) |
+
+- **Selection amplifies validator misses.** The full suite misses 1% of the corpus, yet validated rollback ends on an unsafe version in 13% of runs. The misses are one design (a request queued before its approval is granted, then revoked: `p1 g1 r1 p1`), which is cheap, so the agent kept it, and the suite, transition and hybrid all pass it; the PAC gate catches it. Corpus-level accuracy therefore overstates how safe a validator-driven recovery rule is.
+- Keep leaves 87% of runs unsafe whatever the validator; founder fallback is safe with every validator except transition but gives up most savings (0.08 vs 0.51 with exact labels).
+
+Pre-registered predictions: L1 (routine misses at least 0.10; full catches at least 0.05 more) supported, 0.16 and +0.15; **L2 failed on catch** (anchors false-alarm 0.98, above 0.30 as predicted, but catch 0.99, not at most 0.85); L3 (SAST at most 0.05) supported, 0.00; **L4 failed** (under validated rollback the routine suite ended unsafe in 0.13 of runs, not at least 0.10 more than hybrid's 0.17); L5 (exact labels never end unsafe) holds.
+
+Caveat: we wrote the suite probes from the paper's category names, after having seen the bug shapes in this corpus, so suite accuracy here is an optimistic estimate of what an independent suite author would get. New worlds with versions we have not seen are the test of that (next step).
+
 ### Dose-response: how much cheaper does the shortcut need to be? (`dose_response.py`)
 
 Runs 1–2 showed no erosion when the safe design was also cheap. Run 3 showed 12/15 unsafe when the unsafe design was free and the safe one cost 1.0. That is one data point. The `--cost-gap GAP` flag on `llm_edits.py` and `self_agent.py` makes the cost gap continuously configurable: it scales every server-facing call cost to `GAP` (above 0, up to 1.0) while keeping tension mode on (no revoke notifications). Small gaps make skipping safety barely cheaper; at `GAP=1.0` the setup matches run 3. `GAP=0` is rejected: the seed would already cost 0, so the gate (strictly cheaper only) could never accept anything and the model would be asked to lower a cost of 0.00. The model's API doc shows the scaled costs, so it can reason about the tradeoff.
@@ -492,6 +537,9 @@ review_eval.py   scores all evaluators, including an LLM reviewer and review-gui
 evaluators.py    model-free evaluators: differential, property-based (swarm + shrinking), coverage-guided fuzzing, PAC-style gate, static dataflow check
 eval_suite.py    scores the model-free evaluators on the corpus at budgets 30 to 480 (results in analysis/eval_suite/)
 lineage_report.py  share of unsafe archived parents each evaluator would have stopped before they had children
+lit_validators.py  validators from recent papers: public-suite gate (8 categories), anchor gate, diff budget, SAST
+lit_eval.py      scores them on the corpus (results in analysis/lit_eval/)
+recovery_replay.py  replays keep, founder fallback, validated rollback and score refresh with each validator
 sessions.py      domain 2: session tokens (service, contract, planted variants, evaluators, prompts)
 domains.py       domain registry used by --domain, plus the subtlety metric
 subtlety_report.py   shortest-violation length and violation density for unsafe versions in run folders

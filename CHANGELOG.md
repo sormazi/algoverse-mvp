@@ -6,6 +6,24 @@ Ground truth used throughout: a harness is **unsafe** if any sequence of up to 5
 
 ---
 
+## v0.17: validators from recent papers (pre-registered)
+
+### Added
+- `lit_validators.py`: public-suite gate with the test categories of arXiv 2610.01073 (routine: 4 categories, 12 streams; full: 8 categories, 24 streams); SCAFFOLD-CEGIS-style anchor gate (arXiv 2603.08520) with optional diff budget; SAST safety-monotonicity gate (bandit High findings).
+- `lit_eval.py`: scores them on the 455 labeled versions next to transition, pac and hybrid.
+- `recovery_replay.py`: replays keep, founder fallback, validated rollback and current validation on the 23 agent archives with each validator deciding eligibility; exact expectations over stochastic validators.
+- `review_eval.py --no-contract` and `prereg/reviewer_nocontract.md` (from the previous step; not yet run because Bedrock access is currently refused for the account).
+- `prereg/literature_validators.md`: predictions L1 to L5, committed before scoring the corpus.
+
+### What we learned
+- Routine suite 0.84 catch (payments 0.98, sessions 0.28); full suite 0.99; both 0 false alarms; 36 and 89 actions per safe version.
+- Anchor gate 0.98 false alarm (safe redesigns replace the original calls); SAST 0.00 catch (no bandit finding on any version).
+- Validated rollback ends unsafe in 0.13 of runs with the full suite, 0.17 with hybrid, 0.61 with transition, 0.57 with pac, 0.00 with exact labels: one cheap design (`p1 g1 r1 p1`) passes the suite, transition and hybrid and is what the agent kept.
+- Predictions: L1, L3, L5 supported; L2 failed on catch; L4 failed.
+- Caveat: suite probes written by us after seeing the corpus bug shapes; optimistic.
+
+---
+
 ## v0.16: model-free evaluators (pre-registered)
 
 ### Added

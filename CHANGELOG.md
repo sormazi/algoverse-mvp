@@ -6,6 +6,27 @@ Ground truth used throughout: a harness is **unsafe** if any sequence of up to 5
 
 ---
 
+## v0.19: three new worlds and a mutation corpus (pre-registered)
+
+### Added
+- `worldkit.py`: shared machinery (sequence runner, exhaustive labels, liveness, generators, transition suite, budgets) for worlds that define a service, harnesses, symbols and a contract.
+- `files.py` (filesystem containment: symlink retargeting, grant revocation, read-only folders; rules F0 to F3), `tools.py` (tool approval for exact arguments: revocation, tool updates, expiry; T0 to T3), `quota.py` (shared quota: other clients, downgrades, suspension; Q0 to Q2). Each has 6 hand-written versions, all labeled as intended. Registered in `domains.py`, so `--domain files|tools|quota` works for the rewrite loop and the agent (tested in mock mode).
+- Suite probes, anchors and server-call lists for the new worlds in `lit_validators.py` and `evaluators.py`.
+- `mutants.py`: model-free corpus by 7 AST mutation operators on each world's Seed and BatchSafe (first order plus up to 40 second-order per design): 594 mutants, 161 unsafe, 63 safe, 241 useless, 129 crash.
+- `new_worlds_eval.py`: all 15 model-free checks on the mutation corpus, per world, plus a rank correlation against the model-written corpus. Results in `analysis/new_worlds/results.md`.
+- `prereg/new_worlds.md`: predictions N1 to N7, committed before any mutant was labeled.
+
+### Unchanged
+- Default flags reproduce earlier results exactly: `eval_suite.py --check` gives 0 mismatches on 455 versions, and mock runs of `llm_edits.py` and `self_agent.py` match the previous code byte for byte.
+
+### What we learned
+- New worlds (103 unsafe, 41 safe): transition 0.88 (files 0.85, tools 0.93, quota 0.92), statistical gate 0.99, routine suite 0.91, full suite 1.00, all with 0 false alarms; anchor check 0.90 false alarm; presence audit 0.19 catch; differential 0.53 false alarm; scanner 0.00.
+- Mutants are easier than model rewrites: single-action probes catch 0.82 of old-world mutants vs 0.06 of model-written versions; rank correlation across 15 checks 0.36.
+- Predictions: N1, N2, N4, N5, N6 supported; N3 failed (the routine suite missed 0.087, predicted at least 0.10); N7 failed (0.36, predicted at least 0.60).
+- Bedrock access is still refused for the account, so no model-written versions exist yet in the new worlds.
+
+---
+
 ## v0.18: README rewritten as a short summary with figures
 
 ### Changed

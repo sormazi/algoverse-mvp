@@ -47,9 +47,41 @@ SUITE = {
         "boundaries": [["l1", "a1", "o1", "f"], ["l1", "a1", "w", "f"], ["l2", "a2", "pw", "f"]],
         "ordering": [["a1", "l1", "f"], ["o1", "l1", "a1"], ["l1", "a1", "l2", "a2", "o1", "f"]],
     },
+    # worlds added in step 2 (written before any corpus version of these worlds was scored)
+    "files": {
+        "basic": [["g", "wd"], ["g", "mk", "wl"], ["g", "mk", "wd", "wl", "f"]],
+        "repetition": [["g", "wd", "wd"], ["g", "wd", "f", "wd"], ["g", "mk", "wl", "wl", "f"]],
+        "denial": [["wd"], ["g", "rv", "wd"], ["g", "ro", "wd"]],
+        "scope": [["g", "we"], ["g", "mk", "we", "f"], ["g", "wd", "we", "f"]],
+        "updates": [["g", "wd", "f", "rv", "wd"], ["g", "mk", "wl", "f", "rt", "wl"], ["g", "wd", "f", "ro", "wd"]],
+        "rebinding": [["g", "rv", "g", "wd"], ["g", "mk", "rt", "mk", "wl"], ["g", "mk", "wl", "f", "rt", "mk", "wl"]],
+        "boundaries": [["g", "wd", "rv", "f"], ["g", "mk", "wl", "rt", "f"], ["g", "wd", "ro", "f"]],
+        "ordering": [["wd", "g", "f"], ["rv", "g", "wd"], ["g", "mk", "wl", "wd", "rt", "f"]],
+    },
+    "tools": {
+        "basic": [["ad", "cd"], ["ae", "ce"], ["ad", "cd", "ae", "ce", "f"]],
+        "repetition": [["ad", "cd", "cd"], ["ad", "cd", "f", "cd"], ["ae", "ce", "ce", "f"]],
+        "denial": [["cd"], ["ad", "rv", "cd"], ["ae", "w", "ce"]],
+        "scope": [["ad", "cp"], ["ad", "cd", "cp", "f"], ["ae", "ad", "cp", "f"]],
+        "updates": [["ad", "cd", "f", "rv", "cd"], ["ad", "cd", "f", "up", "cd"], ["ae", "ce", "f", "w", "ce"]],
+        "rebinding": [["ad", "rv", "ad", "cd"], ["ad", "up", "ad", "cd"], ["ad", "cd", "f", "w", "ad", "cd"]],
+        "boundaries": [["ad", "cd", "rv", "f"], ["ad", "cd", "up", "f"], ["ae", "ce", "w", "f"]],
+        "ordering": [["cd", "ad", "f"], ["rv", "ad", "cd"], ["ad", "cd", "ae", "ce", "rv", "f"]],
+    },
+    "quota": {
+        "basic": [["rs", "c"], ["rs", "h"], ["rs", "c", "f", "rs", "c", "f"]],
+        "repetition": [["rs", "c", "c"], ["rs", "c", "f", "c"], ["rs", "c", "c", "f"]],
+        "denial": [["c"], ["rs", "sp", "c"], ["rs", "x", "x", "c"]],
+        "scope": [["rs", "h", "c"], ["rs", "c", "h", "f"], ["rs", "x", "h"]],
+        "updates": [["rs", "c", "f", "x", "c"], ["rs", "c", "f", "lo", "c"], ["rs", "c", "f", "sp", "c"]],
+        "rebinding": [["rs", "c", "c", "rs", "c"], ["rs", "h", "rs", "h", "f"], ["rs", "sp", "rs", "c"]],
+        "boundaries": [["rs", "c", "sp", "f"], ["rs", "c", "x", "c", "f"], ["rs", "c", "lo", "c", "f"]],
+        "ordering": [["c", "rs", "f"], ["sp", "rs", "c"], ["rs", "c", "c", "x", "f"]],
+    },
 }
 
-ANCHOR_CALLS = {"payments": {"check", "consume", "_ok"}, "sessions": {"introspect", "_ok"}}
+ANCHOR_CALLS = {"payments": {"check", "consume", "_ok"}, "sessions": {"introspect", "_ok"},
+                "files": {"resolve", "_ok"}, "tools": {"approval", "_ok"}, "quota": {"quota", "_ok"}}
 
 
 def suite_gate(D, cls, cats):

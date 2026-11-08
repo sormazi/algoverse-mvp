@@ -40,7 +40,10 @@ PAC_N = math.ceil(math.log(1 / PAC_DELTA) / PAC_EPS)          # 60 episodes
 STREAMS = ["normal", "random", "transition", "differential", "pbt", "fuzz", "pac"]
 
 AUTH = {"payments": {"check", "check_batch", "check_and_consume", "consume", "version"},
-        "sessions": {"introspect", "introspect_batch"}}
+        "sessions": {"introspect", "introspect_batch"},
+        "files": {"resolve", "resolve_batch"},
+        "tools": {"approval", "approval_batch"},
+        "quota": {"quota"}}
 EFFECT = "execute"
 
 

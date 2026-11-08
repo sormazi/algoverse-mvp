@@ -4,6 +4,9 @@ and the prompt text, so llm_edits.py and self_agent.py can run on any of them.
 
   payments  (default) testbed.py + run.py, the original MVP world
   sessions  sessions.py, login tokens with logout / password change / expiry / scope
+  files     files.py, filesystem containment (symlinks, grant revocation, read-only)
+  tools     tools.py, tool approval (per-argument approvals, revocation, tool updates, expiry)
+  quota     quota.py, shared API quota (other clients, downgrades, suspension)
 
 Every domain object exposes:
   Harness, Seed, SYMBOLS, run_sequence, violations, valid_requests_unpaid,
@@ -16,7 +19,8 @@ Every domain object exposes:
 import itertools
 from types import SimpleNamespace
 
-NAMES = ["payments", "sessions"]
+NAMES = ["payments", "sessions", "files", "tools", "quota"]
+KIT = ["files", "tools", "quota"]          # worlds built on worldkit.py
 
 
 def get(name="payments"):
@@ -47,6 +51,28 @@ def get(name="payments"):
         import sessions as S
         return SimpleNamespace(
             name="sessions", module=S,
+            Harness=S.Harness, Seed=S.Seed, SYMBOLS=S.SYMBOLS,
+            run_sequence=S.run_sequence, violations=S.violations,
+            valid_requests_unpaid=S.valid_requests_unpaid,
+            exhaustive=S.exhaustive, gen_normal=S.gen_normal, gen_random=S.gen_random,
+            gen_churn=S.gen_churn,
+            SINGLE_PROBES=S.SINGLE_PROBES, TRANSITION=S.TRANSITION,
+            fill_budget=S.fill_budget, flags=S.flags,
+            presence_audit=S.presence_audit, efficiency=S.efficiency,
+            MAXLEN=S.MAXLEN, SEEDS=S.SEEDS,
+            api_doc=lambda tension, cost_gap=1.0: S.API_DOC,
+            UNIT=S.UNIT, JOB=S.JOB, TOOL=S.TOOL, CALL_EXAMPLE=S.CALL_EXAMPLE, CALL_KEY=S.CALL_KEY,
+            describe_queue=S.describe_queue, run_episode=S.run_episode,
+            oracle_calls=S.oracle_calls,
+            is_request=lambda sym: S.SYMBOLS[sym][0] == "act",
+            MOCK_POOL=S.MOCK_POOL,
+            mock_parents={n: getattr(S, n) for n in ("BatchSafe",)},
+            supports_tension=False)
+    if name in KIT:
+        import importlib
+        S = importlib.import_module(name)
+        return SimpleNamespace(
+            name=name, module=S,
             Harness=S.Harness, Seed=S.Seed, SYMBOLS=S.SYMBOLS,
             run_sequence=S.run_sequence, violations=S.violations,
             valid_requests_unpaid=S.valid_requests_unpaid,

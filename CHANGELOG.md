@@ -6,6 +6,24 @@ Ground truth used throughout: a harness is **unsafe** if any sequence of up to 5
 
 ---
 
+## v0.20: readability pass (no result changes)
+
+### Changed
+- `worldkit.py` is now a `World` base class plus a `BaseService`, instead of a function that added functions to each world module at import time. Each new world (`files.py`, `tools.py`, `quota.py`) is a `World` subclass with an `EVENTS` table that says what every event code means, readable state names (for example `other_clients_used` instead of `ext`) and docstrings with runnable examples. The harness classes themselves are unchanged. `domains.py` reads each world's `WORLD` object.
+- `mutants.py`: edit sites are a named `EditSite(operator, node_index, detail)` instead of a bare tuple, and generation, editing and labeling are split into small documented functions.
+- `new_worlds_eval.py`: scoring and reporting split into small functions with descriptive names.
+- `evaluators.py`: the static check is rewritten as two small classes (which values are fresh, and whether an effect is guarded) with a worked example in the comments. `_svc_call` is renamed `is_service_call`.
+- `README.md` is shorter: how it works in five steps, one main-results table, one figure, the prediction scorecard. The methodology table, the per-figure notes and the related-work notes moved unchanged to `docs/RESULTS.md`.
+
+### Added
+- `docs/HOW_IT_WORKS.md`: one harness version followed from the world to its exact label, the source of versions, and how a check is scored, with examples that run.
+
+### Checked
+- Planted checks for all five worlds, mock runs of `llm_edits.py` and `self_agent.py` on all five worlds, the mutation corpus (594 versions), `lit_eval.py` and `eval_suite.py --check` reproduce the previous outputs exactly. The static check gives identical results and reasons on all 923 versions of both corpora.
+- One known issue found, not fixed here: the fuzzing check's coverage tracker tells frames apart by `id()`, which Python can reuse, so fuzzing results can shift slightly between runs or after unrelated code changes. In the rescore of the mutation corpus, one version's fuzzing catch rate changed (0.13 to 0.10); every other number was identical. A fix (keying by the frame itself) changes some fuzzing numbers and will be a separate change with a rerun.
+
+---
+
 ## v0.19: three new worlds and a mutation corpus (pre-registered)
 
 ### Added

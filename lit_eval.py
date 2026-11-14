@@ -86,7 +86,7 @@ def main():
     ev = NAMES + REF
     md = [f"# Literature validators on the labeled corpus\n\n{len(rows)} versions. suite_routine: 12 public streams "
           f"(basic, repetition, denial, scope); suite_full: 24 streams (adds updates, rebinding, boundaries, ordering); "
-          f"anchors: hard anchors {dict((k, sorted(v)) for k, v in L.ANCHOR_CALLS.items())} must still be called; "
+          f"anchors: hard anchors {dict((k, sorted(v)) for k, v in L.ANCHOR_CALLS.items() if k in {r['domain'] for r in rows})} must still be called; "
           f"anchors_diff: plus |line change| <= {L.DIFF_BUDGET}; sast: bandit High findings must not increase. "
           f"Reference rows (transition and pac at their main budgets, hybrid) from eval_suite and review_eval."]
     md.append(table(rows, "all", ev))

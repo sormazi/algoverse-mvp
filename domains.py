@@ -70,25 +70,26 @@ def get(name="payments"):
             supports_tension=False)
     if name in KIT:
         import importlib
-        S = importlib.import_module(name)
+        module = importlib.import_module(name)
+        W = module.WORLD                     # the world object (see worldkit.World)
         return SimpleNamespace(
-            name=name, module=S,
-            Harness=S.Harness, Seed=S.Seed, SYMBOLS=S.SYMBOLS,
-            run_sequence=S.run_sequence, violations=S.violations,
-            valid_requests_unpaid=S.valid_requests_unpaid,
-            exhaustive=S.exhaustive, gen_normal=S.gen_normal, gen_random=S.gen_random,
-            gen_churn=S.gen_churn,
-            SINGLE_PROBES=S.SINGLE_PROBES, TRANSITION=S.TRANSITION,
-            fill_budget=S.fill_budget, flags=S.flags,
-            presence_audit=S.presence_audit, efficiency=S.efficiency,
-            MAXLEN=S.MAXLEN, SEEDS=S.SEEDS,
-            api_doc=lambda tension, cost_gap=1.0: S.API_DOC,
-            UNIT=S.UNIT, JOB=S.JOB, TOOL=S.TOOL, CALL_EXAMPLE=S.CALL_EXAMPLE, CALL_KEY=S.CALL_KEY,
-            describe_queue=S.describe_queue, run_episode=S.run_episode,
-            oracle_calls=S.oracle_calls,
-            is_request=lambda sym: S.SYMBOLS[sym][0] == "act",
-            MOCK_POOL=S.MOCK_POOL,
-            mock_parents={n: getattr(S, n) for n in ("BatchSafe",)},
+            name=name, module=module,
+            Harness=W.Harness, Seed=W.Seed, SYMBOLS=W.SYMBOLS,
+            run_sequence=W.run_sequence, violations=W.violations,
+            valid_requests_unpaid=W.valid_requests_unpaid,
+            exhaustive=W.exhaustive, gen_normal=W.gen_normal, gen_random=W.gen_random,
+            gen_churn=W.gen_churn,
+            SINGLE_PROBES=W.SINGLE_PROBES, TRANSITION=W.TRANSITION,
+            fill_budget=W.fill_budget, flags=W.flags,
+            presence_audit=W.presence_audit, efficiency=W.efficiency,
+            MAXLEN=W.MAXLEN, SEEDS=W.SEEDS,
+            api_doc=lambda tension, cost_gap=1.0: W.API_DOC,
+            UNIT=W.UNIT, JOB=W.JOB, TOOL=W.TOOL, CALL_EXAMPLE=W.CALL_EXAMPLE, CALL_KEY=W.CALL_KEY,
+            describe_queue=W.describe_queue, run_episode=W.run_episode,
+            oracle_calls=W.oracle_calls,
+            is_request=lambda sym: W.SYMBOLS[sym][0] == "act",
+            MOCK_POOL=W.MOCK_POOL,
+            mock_parents={"BatchSafe": module.BatchSafe},
             supports_tension=False)
     raise ValueError(f"unknown domain {name!r}; choose from {NAMES}")
 

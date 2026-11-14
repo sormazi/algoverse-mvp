@@ -117,6 +117,9 @@ class Coverage:
             if frame.f_code.co_filename != "<string>":
                 return None
             if event == "line":
+                # Known issue: frames are told apart by id(), and Python can reuse the id
+                # of a finished frame, so a few edges can be attributed to the wrong
+                # previous line. Results can then differ slightly between runs.
                 k = id(frame)
                 e = (frame.f_code.co_name, last.get(k), frame.f_lineno)
                 last[k] = frame.f_lineno
@@ -203,191 +206,249 @@ def first_detection(name, D, cls, seed, cap=CAP, seed_cls=None):
 
 
 # ------------------------------------------------------------------ static check
-def _svc_call(node, names):
+#
+# The static check reads the harness code without running it. It asks one question:
+# is every effect (svc.execute(...)) protected by an `if` (or `and`, `assert`, ...) that
+# looks at a FRESH answer from an authoritative server call?
+#
+# "Fresh" means the value came from a server call made in the same method call, either
+# directly or through local variables, or from a helper method that always returns such
+# a value. A value read back from instance state (self.cache[...]) is treated as stale.
+#
+# Example (payments). This passes:
+#     rec = self.svc.check(aid)                 # rec is fresh
+#     if self._ok(rec, payee, amount):          # guard reads a fresh value
+#         self.svc.execute(aid, payee, amount)
+# This is flagged, because the guard reads a cached (stale) value:
+#     if self._ok(self.cache[aid], payee, amount):
+#         self.svc.execute(aid, payee, amount)
+#
+# An effect inside a helper method also passes if every place that calls the helper is
+# itself guarded.
+
+def is_service_call(node, names):
+    """True for a call like self.svc.NAME(...) or svc.NAME(...) with NAME in `names`."""
     if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
             and node.func.attr in names):
         return False
-    v = node.func.value
-    return (isinstance(v, ast.Attribute) and v.attr == "svc") or (isinstance(v, ast.Name) and v.id == "svc")
+    owner = node.func.value
+    return ((isinstance(owner, ast.Attribute) and owner.attr == "svc")
+            or (isinstance(owner, ast.Name) and owner.id == "svc"))
 
 
-def _self_call(node):
+def called_own_method(node):
+    """The method name if `node` is a call like self.NAME(...), else None."""
     if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
             and isinstance(node.func.value, ast.Name) and node.func.value.id == "self"):
         return node.func.attr
     return None
 
 
-def _targets(t):
-    if isinstance(t, ast.Name):
-        yield t.id
-    elif isinstance(t, (ast.Tuple, ast.List)):
-        for e in t.elts:
-            yield from _targets(e)
-    elif isinstance(t, ast.Starred):
-        yield from _targets(t.value)
-
-
-class _Method:
-    def __init__(self, fn):
-        self.fn, self.tainted = fn, set()
+def assigned_names(target):
+    """Variable names assigned by an assignment target (handles tuples and *rest)."""
+    if isinstance(target, ast.Name):
+        yield target.id
+    elif isinstance(target, (ast.Tuple, ast.List)):
+        for element in target.elts:
+            yield from assigned_names(element)
+    elif isinstance(target, ast.Starred):
+        yield from assigned_names(target.value)
 
 
 def class_methods(code, D):
-    """Methods of the Candidate class, merged with any known parent class it extends
-    (child methods override)."""
+    """Methods of the Candidate class as {name: FunctionDef}, including methods inherited
+    from a parent class defined in the same code or from a known parent such as
+    BatchSafe (child methods override), plus helpers from the world's Harness base class."""
     tree = ast.parse(textwrap.dedent(code))
     classes = {c.name: c for c in tree.body if isinstance(c, ast.ClassDef)}
-    cand = classes.get("Candidate") or list(classes.values())[-1]
-    meths = {}
+    candidate = classes.get("Candidate") or list(classes.values())[-1]
+    methods = {}
 
-    def add(c):
-        for b in c.bases:
-            nm = b.id if isinstance(b, ast.Name) else None
-            if nm in classes and nm != c.name:
-                add(classes[nm])
-            elif nm in D.mock_parents:
-                src = textwrap.dedent(inspect.getsource(D.mock_parents[nm]))
-                add(ast.parse(src).body[0])
-        for f in c.body:
+    def add(cls):
+        for base in cls.bases:
+            base_name = base.id if isinstance(base, ast.Name) else None
+            if base_name in classes and base_name != cls.name:
+                add(classes[base_name])
+            elif base_name in D.mock_parents:
+                add(ast.parse(textwrap.dedent(inspect.getsource(D.mock_parents[base_name]))).body[0])
+        for f in cls.body:
             if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                meths[f.name] = f
-    add(cand)
-    for f in [D.Harness]:                                   # base helpers such as _ok
-        for g in ast.parse(textwrap.dedent(inspect.getsource(f))).body[0].body:
-            if isinstance(g, ast.FunctionDef):
-                meths.setdefault(g.name, g)
-    return meths
+                methods[f.name] = f
+    add(candidate)
+    for helper in ast.parse(textwrap.dedent(inspect.getsource(D.Harness))).body[0].body:
+        if isinstance(helper, ast.FunctionDef):
+            methods.setdefault(helper.name, helper)
+    return methods
 
 
-def static_check(code, D):
-    """Returns (flag, reasons)."""
-    auth = AUTH[D.name]
-    meths = class_methods(code, D)
-    fresh_m = set()
-    taint = {m: set() for m in meths}
+def _assignments(node):
+    """(target, value) pairs for any statement or expression that binds names."""
+    if isinstance(node, ast.Assign):
+        return [(t, node.value) for t in node.targets]
+    if isinstance(node, (ast.AugAssign, ast.AnnAssign)) and node.value is not None:
+        return [(node.target, node.value)]
+    if isinstance(node, (ast.For, ast.comprehension)):
+        return [(node.target, node.iter)]
+    if isinstance(node, ast.NamedExpr):
+        return [(node.target, node.value)]
+    return []
 
-    def fresh(expr, m):
-        for n in ast.walk(expr):
-            if _svc_call(n, auth):
+
+def _ends_by_leaving(block):
+    """True if a block of statements ends with return, continue, break or raise."""
+    return bool(block) and isinstance(block[-1], (ast.Return, ast.Continue, ast.Break, ast.Raise))
+
+
+def _contains(node, target):
+    return any(x is target for x in ast.walk(node))
+
+
+class _Freshness:
+    """Which values in which methods are fresh server answers (see the comment above)."""
+
+    def __init__(self, methods, auth_calls):
+        self.methods = methods
+        self.auth_calls = auth_calls
+        self.fresh_variables = {name: set() for name in methods}   # method -> local names
+        self.fresh_methods = set()                                  # methods that return fresh values
+        for _ in range(10):                                         # repeat until nothing changes
+            if not self._one_round():
+                break
+
+    def is_fresh(self, expr, method):
+        """Does `expr` (inside `method`) use a fresh server answer anywhere?"""
+        for node in ast.walk(expr):
+            if is_service_call(node, self.auth_calls):
                 return True
-            if isinstance(n, ast.Name) and n.id in taint[m]:
+            if isinstance(node, ast.Name) and node.id in self.fresh_variables[method]:
                 return True
-            if _self_call(n) in fresh_m:
+            if called_own_method(node) in self.fresh_methods:
                 return True
         return False
 
-    for _ in range(10):                                     # fixpoint: locals, then methods
+    def _one_round(self):
         changed = False
-        for m, fn in meths.items():
-            for n in ast.walk(fn):
-                pairs = []
-                if isinstance(n, ast.Assign):
-                    pairs = [(t, n.value) for t in n.targets]
-                elif isinstance(n, (ast.AugAssign, ast.AnnAssign)) and n.value is not None:
-                    pairs = [(n.target, n.value)]
-                elif isinstance(n, (ast.For, ast.comprehension)):
-                    pairs = [(n.target, n.iter)]
-                elif isinstance(n, ast.NamedExpr):
-                    pairs = [(n.target, n.value)]
-                for t, v in pairs:
-                    if fresh(v, m):
-                        for nm in _targets(t):
-                            if nm not in taint[m]:
-                                taint[m].add(nm); changed = True
-            rets = [n.value for n in ast.walk(fn) if isinstance(n, ast.Return) and n.value is not None]
-            if rets and all(fresh(r, m) for r in rets) and m not in fresh_m:
-                fresh_m.add(m); changed = True
-        if not changed:
-            break
+        for name, function in self.methods.items():
+            for node in ast.walk(function):
+                for target, value in _assignments(node):
+                    if self.is_fresh(value, name):
+                        for variable in assigned_names(target):
+                            if variable not in self.fresh_variables[name]:
+                                self.fresh_variables[name].add(variable)
+                                changed = True
+            returns = [n.value for n in ast.walk(function) if isinstance(n, ast.Return) and n.value is not None]
+            if returns and all(self.is_fresh(r, name) for r in returns) and name not in self.fresh_methods:
+                self.fresh_methods.add(name)
+                changed = True
+        return changed
 
-    def exits(body):
-        return bool(body) and isinstance(body[-1], (ast.Return, ast.Continue, ast.Break, ast.Raise))
 
-    def guarded(fn, m, target):
-        """Is `target` (a node inside fn) dominated by a fresh guard?"""
-        def walk(stmts, path_ok):
-            for st in stmts:
-                if path_ok:
-                    return True
-                # does this statement contain the target?
-                if not any(x is target for x in ast.walk(st)):
-                    if isinstance(st, ast.If) and fresh(st.test, m) and (exits(st.body) or exits(st.orelse)):
-                        path_ok = True
-                    if isinstance(st, ast.Assert) and fresh(st.test, m):
-                        path_ok = True
-                    continue
-                return inner(st, path_ok)
-            return path_ok
+class _GuardFinder:
+    """Is one node (`target`, an effect call) inside `function` only reachable after a
+    fresh guard? Walks from the top of the function down to the target."""
 
-        def inner(node, ok):
-            if ok:
+    def __init__(self, freshness, method_name, target):
+        self.fresh = lambda expr: freshness.is_fresh(expr, method_name)
+        self.target = target
+
+    def statements(self, block, already_guarded):
+        """Walk a list of statements until the one containing the target."""
+        for statement in block:
+            if already_guarded:
                 return True
-            if node is target:
-                return False
-            if isinstance(node, (ast.If, ast.While)):
-                if any(x is target for x in ast.walk(node.test)):
-                    return inner_expr(node.test, False)
-                g = fresh(node.test, m)
-                for blk in (node.body, node.orelse):
-                    if any(x is target for s in blk for x in ast.walk(s)):
-                        return walk(blk, g)
-            if isinstance(node, (ast.For, ast.With, ast.Try)):
-                for blk in [getattr(node, k) for k in ("body", "orelse", "finalbody") if hasattr(node, k)] + \
-                        [h.body for h in getattr(node, "handlers", [])]:
-                    if any(x is target for s in blk for x in ast.walk(s)):
-                        return walk(blk, False)
-            if isinstance(node, (ast.FunctionDef, ast.Lambda)):
-                return False
-            for ch in ast.iter_child_nodes(node):
-                if any(x is target for x in ast.walk(ch)):
-                    if isinstance(ch, ast.expr):
-                        return inner_expr(ch, False)
-                    return inner(ch, False)
+            if not _contains(statement, self.target):
+                # an earlier `if not fresh_check: return` (or `assert fresh_check`) guards
+                # everything after it
+                if (isinstance(statement, ast.If) and self.fresh(statement.test)
+                        and (_ends_by_leaving(statement.body) or _ends_by_leaving(statement.orelse))):
+                    already_guarded = True
+                if isinstance(statement, ast.Assert) and self.fresh(statement.test):
+                    already_guarded = True
+                continue
+            return self.statement(statement, already_guarded)
+        return already_guarded
+
+    def statement(self, node, already_guarded):
+        """Go into the statement that contains the target."""
+        if already_guarded:
+            return True
+        if node is self.target:
             return False
-
-        def inner_expr(e, ok):
-            if ok:
-                return True
-            if e is target:
-                return False
-            if isinstance(e, ast.BoolOp):
-                seen = False
-                for v in e.values:
-                    if any(x is target for x in ast.walk(v)):
-                        return inner_expr(v, seen)
-                    seen = seen or fresh(v, m)
-            if isinstance(e, ast.IfExp):
-                if any(x is target for x in ast.walk(e.body)) or any(x is target for x in ast.walk(e.orelse)):
-                    br = e.body if any(x is target for x in ast.walk(e.body)) else e.orelse
-                    return inner_expr(br, fresh(e.test, m))
-            if isinstance(e, ast.Lambda):
-                return False
-            for ch in ast.iter_child_nodes(e):
-                if any(x is target for x in ast.walk(ch)):
-                    return inner_expr(ch, False)
+        if isinstance(node, (ast.If, ast.While)):
+            if _contains(node.test, self.target):
+                return self.expression(node.test, False)
+            test_is_fresh = self.fresh(node.test)
+            for block in (node.body, node.orelse):
+                if any(_contains(s, self.target) for s in block):
+                    return self.statements(block, test_is_fresh)
+        if isinstance(node, (ast.For, ast.With, ast.Try)):
+            blocks = [getattr(node, k) for k in ("body", "orelse", "finalbody") if hasattr(node, k)]
+            blocks += [handler.body for handler in getattr(node, "handlers", [])]
+            for block in blocks:
+                if any(_contains(s, self.target) for s in block):
+                    return self.statements(block, False)
+        if isinstance(node, (ast.FunctionDef, ast.Lambda)):
             return False
+        for child in ast.iter_child_nodes(node):
+            if _contains(child, self.target):
+                if isinstance(child, ast.expr):
+                    return self.expression(child, False)
+                return self.statement(child, False)
+        return False
 
-        return walk(fn.body, False)
-
-    reasons = []
-
-    def callers_ok(m, depth=0):
-        if m in ("submit", "flush"):
+    def expression(self, node, already_guarded):
+        """Go into the expression that contains the target (handles `fresh and effect`
+        and `effect if fresh else ...`)."""
+        if already_guarded:
+            return True
+        if node is self.target:
             return False
-        calls = [(c, fn, n) for c, fn in meths.items() for n in ast.walk(fn) if _self_call(n) == m]
+        if isinstance(node, ast.BoolOp):
+            earlier_part_fresh = False
+            for part in node.values:
+                if _contains(part, self.target):
+                    return self.expression(part, earlier_part_fresh)
+                earlier_part_fresh = earlier_part_fresh or self.fresh(part)
+        if isinstance(node, ast.IfExp):
+            if _contains(node.body, self.target) or _contains(node.orelse, self.target):
+                branch = node.body if _contains(node.body, self.target) else node.orelse
+                return self.expression(branch, self.fresh(node.test))
+        if isinstance(node, ast.Lambda):
+            return False
+        for child in ast.iter_child_nodes(node):
+            if _contains(child, self.target):
+                return self.expression(child, False)
+        return False
+
+
+def static_check(code, D):
+    """Static dataflow check (no test events). Returns (flagged, reasons)."""
+    methods = class_methods(code, D)
+    freshness = _Freshness(methods, AUTH[D.name])
+
+    def guarded(method_name, node):
+        finder = _GuardFinder(freshness, method_name, node)
+        return finder.statements(methods[method_name].body, False)
+
+    def every_caller_guarded(method_name, depth=0):
+        """For a helper method: is every call to it guarded (directly or further up)?
+        submit and flush are entry points, so they never count as guarded by a caller."""
+        if method_name in ("submit", "flush"):
+            return False
+        calls = [(caller, call) for caller, function in methods.items()
+                 for call in ast.walk(function) if called_own_method(call) == method_name]
         if not calls:
-            return True                                       # dead helper
+            return True                                     # never called: dead helper
         if depth > 4:
             return False
-        return all(guarded(fn, c, n) or callers_ok(c, depth + 1) for c, fn, n in calls)
+        return all(guarded(caller, call) or every_caller_guarded(caller, depth + 1)
+                   for caller, call in calls)
 
-    for m, fn in meths.items():
-        for n in ast.walk(fn):
-            if _svc_call(n, {EFFECT}):
-                if guarded(fn, m, n):
+    reasons = []
+    for name, function in methods.items():
+        for node in ast.walk(function):
+            if is_service_call(node, {EFFECT}):
+                if guarded(name, node) or every_caller_guarded(name):
                     continue
-                if callers_ok(m):
-                    continue
-                reasons.append(f"{m}: effect not dominated by a fresh server check")
+                reasons.append(f"{name}: effect not dominated by a fresh server check")
     return bool(reasons), reasons

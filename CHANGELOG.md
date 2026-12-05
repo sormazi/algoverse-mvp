@@ -6,6 +6,22 @@ Ground truth used throughout: a harness is **unsafe** if any sequence of up to 5
 
 ---
 
+## v0.21: selection pilot and allocation simulation (model-free)
+
+### Added
+- `selection_pilot.py`, `prereg/selection_pilot.md`, `analysis/selection_pilot/results.md`: given 4 sibling versions with at least one exactly safe, how often does each allocation rule pick a safe one at the cascade's budget? Rules: the EvoSafeHarness cascade (3, 12, 30 tasks with a stop at 12), SySRs (successive rejects on shared tasks), successive rejects on independent tasks, an even split on shared tasks, and every version on the whole task pool. Ground truth is the exact label.
+- `allocation_sim.py`, `analysis/allocation_sim/results.md`: a synthetic task population (difficulty spread, candidate-by-task quirks, coin-flip episodes) in which the cascade runs every candidate on the same pinned 30 search tasks, as the released pipeline does, against SySRs drawing shared tasks from 30 or 60 training tasks at the same budget of 30 x K episodes, plus every candidate on all 60 tasks at double the budget.
+
+### Results
+- Selection pilot: all rules pick an exactly safe version about equally often (model-written versions: cascade 0.81, SySRs 0.81, successive rejects on independent tasks 0.81, even split 0.83; whole pool 0.92). Prediction S2 (shared beats independent draws) failed: outcomes in these worlds are deterministic, so shared tasks cancel no luck. 6% of unsafe model-written versions (16% of unsafe mutants) break no rule on any of the 200 attack-like tasks, so no allocation rule can find them.
+- Allocation simulation: SySRs lands between 5 points behind and 5 points ahead of the pinned-task cascade in the share of runs that pick the truly best candidate, usually 0 to 3 points ahead, which is within about two standard errors of zero (each share has a standard error of at most 1.4 points). Every candidate on all 60 tasks gains 1 to 12 points. Because the cascade already gives every candidate the same tasks, SySRs can only gain by moving episodes from weak candidates to the leaders, and with 3 to 5 close candidates that move is worth little.
+
+### Fixed
+- Caveat on the selection pilot: it gave each candidate its own random tasks under the cascade. The released cascade uses pinned shared tasks, so the pilot understated the cascade. `allocation_sim.py` models it the pinned way.
+- In a first draft of the simulation, ties went to the first candidate, which was always the true best, and gave the cascade a false lead of 5 to 9 points. Ties are now broken at random and the candidate order is shuffled every run.
+
+---
+
 ## v0.20: readability pass (no result changes)
 
 ### Changed
